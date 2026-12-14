@@ -42,7 +42,7 @@ class Script(BaseModel):
 def run_typhoon_ocr(typhoon_key, image_bytes):
     client = OpenAI(
         api_key=typhoon_key,
-        base_url="https://opentyphoon.ai"
+        base_url="https://api.opentyphoon.ai/v1"
     )
     b64_img = base64.b64encode(image_bytes).decode("utf-8")
     
@@ -266,162 +266,188 @@ with st.expander("🎛️ ปรับแต่งโทนเสียงแล
         with c1:
             v = st.selectbox(
                 "เสียงหลัก", 
-["th-TH-PremwadeeNeural", "th-TH-NiwatNeural"],
-index=0 if cfg["voice"] == "th-TH-PremwadeeNeural" else 1,
-key=f"v_{key}",
-label_visibility="collapsed"
-)
-with c2:
-r = st.slider("ความเร็ว (%)", -50, 50, cfg["rate"], key=f"r_{key}")
-with c3:
-p = st.slider("ระดับเสียง (Hz)", -50, 50, cfg["pitch"], key=f"p_{key}")
-custom_profiles[key] = {"voice": v, "rate": r, "pitch": p}
-if preview_clicked:
-with st.spinner("กำลังสร้างเสียงตัวอย่าง..."):
-audio_data = asyncio.run(generate_preview_bytes(cfg["sample"], v, r, p))
-st.session_state.preview_audios[key] = audio_data
-if key in st.session_state.preview_audios:
-st.audio(st.session_state.preview_audios[key], format="audio/mp3")
-st.divider()
+                ["th-TH-PremwadeeNeural", "th-TH-NiwatNeural"], 
+                index=0 if cfg["voice"] == "th-TH-PremwadeeNeural" else 1,
+                key=f"v_{key}",
+                label_visibility="collapsed"
+            )
+        with c2:
+            r = st.slider("ความเร็ว (%)", -50, 50, cfg["rate"], key=f"r_{key}")
+        with c3:
+            p = st.slider("ระดับเสียง (Hz)", -50, 50, cfg["pitch"], key=f"p_{key}")
+            
+        custom_profiles[key] = {"voice": v, "rate": r, "pitch": p}
+        
+        if preview_clicked:
+            with st.spinner("กำลังสร้างเสียงตัวอย่าง..."):
+                audio_data = asyncio.run(generate_preview_bytes(cfg["sample"], v, r, p))
+                st.session_state.preview_audios[key] = audio_data
+                
+        if key in st.session_state.preview_audios:
+            st.audio(st.session_state.preview_audios[key], format="audio/mp3")
+        st.divider()
 
---- ส่วนอัปโหลดไฟล์ ---
-
+# --- ส่วนอัปโหลดไฟล์ ---
 uploaded_file = st.file_uploader("📂 อัปโหลดไฟล์นิยาย/บทความ (.pdf, .docx, .txt)", type=["pdf", "docx", "txt"])
+
 if uploaded_file:
-if st.session_state.last_uploaded_file != uploaded_file.name:
-st.session_state.ocr_cache = {}
-st.session_state.last_uploaded_file = uploaded_file.name
-sections = extract_sections(uploaded_file)
-if not sections:
-st.warning("ไม่พบเนื้อหาในไฟล์ครับ")
-else:
-st.success(f"พบเนื้อหาทั้งหมด {len(sections)} หน้า/ตอน")
-section_keys = list(sections.keys())
-tab_single, tab_batch = st.tabs(["📖 อ่านทีละหน้า/ตอน (แก้ไขข้อความได้)", "📦 สร้างรวดเดียวหลายตอน (ดาวน์โหลด ZIP)"])
-# ==========================================
-# แท็บที่ 1: อ่านทีละหน้า/ตอน
-# ==========================================
-with tab_single:
-selected_section = st.selectbox("📑 เลือกหน้า หรือ ตอนที่ต้องการอ่าน:", section_keys)
-sec_data = sections[selected_section]
-current_text = ""
-if sec_data["type"] == "scanned_pdf":
-page_idx = sec_data["page_index"]
-doc = fitz.open(stream=sec_data["pdf_bytes"], filetype="pdf")
-with st.expander("👁️ ดูภาพต้นฉบับของหน้านี้", expanded=False):
-st.image(doc[page_idx].get_pixmap(dpi=150).tobytes("png"), use_container_width=True)
-if page_idx in st.session_state.ocr_cache:
-current_text = st.session_state.ocr_cache[page_idx]
-else:
-st.info("หน้านี้เป็น PDF ภาพสแกน กดปุ่มด้านล่างเพื่อถอดข้อความด้วย Typhoon OCR")
-if st.button("🔍 ถอดข้อความด้วย Typhoon OCR", type="secondary"):
-if not typhoon_key:
-st.error("กรุณาใส่ Typhoon API Key ก่อนใช้งาน OCR ครับ")
-else:
-with st.spinner("🌪️ Typhoon OCR กำลังอ่านภาพภาษาไทย..."):
-try:
-high_res_img = doc[page_idx].get_pixmap(dpi=200).tobytes("png")
-extracted = run_typhoon_ocr(typhoon_key, high_res_img)
-st.session_state.ocr_cache[page_idx] = extracted
-st.rerun()
-except Exception as e:
-st.error(f"เกิดข้อผิดพลาดจาก Typhoon OCR: {e}")
-else:
-current_text = sec_data["content"]
-if current_text:
-edited_text = st.text_area(
-f"เนื้อหาใน {selected_section} (ตรวจสอบและแก้ไขคำผิดก่อนพากย์ได้):",
-value=current_text,
-height=250,
-key=f"text_{selected_section}"
-)
-if st.button(f"🚀 สร้างเสียงพากย์เฉพาะ '{selected_section}'", type="primary"):
-if not gemini_key:
-st.error("กรุณาใส่ Gemini API Key ก่อนเริ่มสร้างเสียงครับ")
-elif not edited_text.strip():
-st.warning("เนื้อหาว่างเปล่าครับ")
-else:
-with st.spinner("🧠 Gemini กำลังวิเคราะห์บทและช่วงวัยตัวละคร..."):
-try:
-script_lines = parse_script_with_gemini(gemini_key, edited_text)
-st.success(f"แยกบทสำเร็จทั้งหมด {len(script_lines)} ช่วง!")
-with st.expander("ดูสคริปต์และโทนเสียงที่ AI เลือกให้"):
-st.json(script_lines)
-st.info("🔊 กำลังสังเคราะห์เสียงพากย์...")
-p_bar = st.progress(0)
-audio_bytes = asyncio.run(synthesize_chapter_audio(script_lines, custom_profiles, p_bar))
-safe_filename = re.sub(r'[^\w\s-]', '', selected_section.split('/')[0]).strip().replace(' ', '_')
-st.audio(audio_bytes, format="audio/mp3")
-st.download_button(
-label=f"📥 ดาวน์โหลดไฟล์เสียง ({safe_filename}.mp3)",
-data=audio_bytes,
-file_name=f"{safe_filename}.mp3",
-mime="audio/mp3"
-)
-except Exception as e:
-st.error(f"เกิดข้อผิดพลาด: {e}")
-# ==========================================
-# แท็บที่ 2: สร้างรวดเดียวหลายตอน (รวมเป็น ZIP)
-# ==========================================
-with tab_batch:
-st.markdown("เลือกหลายหน้าหรือหลายตอนเพื่อสร้างไฟล์เสียงต่อเนื่องและรวมเป็นไฟล์ .zip เดียว")
-select_all = st.checkbox("เลือกทั้งหมดทุกหน้า/ทุกตอน")
-default_selection = section_keys if select_all else section_keys[:min(3, len(section_keys))]
-selected_batch = st.multiselect(
-"📑 เลือกรายการที่ต้องการสร้างเสียง:",
-options=section_keys,
-default=default_selection
-)
-if st.button(f"📦 เริ่มสร้างเสียงทั้งหมด ({len(selected_batch)} รายการ) และรวมเป็น ZIP", type="primary", disabled=len(selected_batch)==0):
-if not gemini_key:
-st.error("กรุณาใส่ Gemini API Key ก่อนเริ่มทำงานครับ")
-else:
-has_scanned = any(sections[k]["type"] == "scanned_pdf" for k in selected_batch)
-if has_scanned and not typhoon_key:
-st.error("ในรายการที่เลือกมีหน้าภาพสแกนรวมอยู่ กรุณาใส่ Typhoon API Key ด้วยครับ")
-else:
-zip_buffer = io.BytesIO()
-overall_progress = st.progress(0)
-status_text = st.empty()
-success_count = 0
-try:
-with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
-for idx, sec_name in enumerate(selected_batch):
-status_text.info(f"⏳ กำลังประมวลผล ({idx+1}/{len(selected_batch)}): {sec_name}")
-sec_data = sections[sec_name]
-text_content = ""
-# 1. ดึงข้อความ (ทำ OCR อัตโนมัติหากเป็นหน้าภาพสแกน)
-if sec_data["type"] == "scanned_pdf":
-page_idx = sec_data["page_index"]
-if page_idx in st.session_state.ocr_cache:
-text_content = st.session_state.ocr_cache[page_idx]
-else:
-status_text.info(f"🌪️ กำลังอ่านภาพสแกนด้วย Typhoon OCR ({sec_name})...")
-doc = fitz.open(stream=sec_data["pdf_bytes"], filetype="pdf")
-high_res_img = doc[page_idx].get_pixmap(dpi=200).tobytes("png")
-text_content = run_typhoon_ocr(typhoon_key, high_res_img)
-st.session_state.ocr_cache[page_idx] = text_content
-time.sleep(3)
-else:
-text_content = sec_data["content"]
-# 2. ให้ Gemini แยกตัวละครและสร้างไฟล์เสียง
-if text_content.strip():
-status_text.info(f"🧠 กำลังแยกตัวละครและพากย์เสียง ({sec_name})...")
-script_lines = parse_script_with_gemini(gemini_key, text_content)
-mp3_bytes = asyncio.run(synthesize_chapter_audio(script_lines, custom_profiles))
-clean_title = re.sub(r'[^\w\s-]', '', sec_name.split('/')[0]).strip().replace(' ', '')
-mp3_filename = f"{idx+1:03d}{clean_title}.mp3"
-zip_file.writestr(mp3_filename, mp3_bytes)
-success_count += 1
-overall_progress.progress((idx + 1) / len(selected_batch))
-status_text.success(f"🎉 สร้างไฟล์เสียงสำเร็จทั้งหมด {success_count} ไฟล์!")
-base_name = uploaded_file.name.rsplit('.', 1)[0]
-st.download_button(
-label=f"📥 ดาวน์โหลดไฟล์ ZIP ทั้งหมด ({base_name}_audiobook.zip)",
-data=zip_buffer.getvalue(),
-file_name=f"{base_name}_audiobook.zip",
-mime="application/zip",
-type="primary"
-)
-except Exception as e:
-st.error(f"เกิดข้อผิดพลาดระหว่างประมวลผล: {e}")
+    if st.session_state.last_uploaded_file != uploaded_file.name:
+        st.session_state.ocr_cache = {}
+        st.session_state.last_uploaded_file = uploaded_file.name
+        
+    sections = extract_sections(uploaded_file)
+    
+    if not sections:
+        st.warning("ไม่พบเนื้อหาในไฟล์ครับ")
+    else:
+        st.success(f"พบเนื้อหาทั้งหมด **{len(sections)}** หน้า/ตอน")
+        section_keys = list(sections.keys())
+        
+        tab_single, tab_batch = st.tabs(["📖 อ่านทีละหน้า/ตอน (แก้ไขข้อความได้)", "📦 สร้างรวดเดียวหลายตอน (ดาวน์โหลด ZIP)"])
+        
+        # ==========================================
+        # แท็บที่ 1: อ่านทีละหน้า/ตอน
+        # ==========================================
+        with tab_single:
+            selected_section = st.selectbox("📑 เลือกหน้า หรือ ตอนที่ต้องการอ่าน:", section_keys)
+            sec_data = sections[selected_section]
+            current_text = ""
+            
+            if sec_data["type"] == "scanned_pdf":
+                page_idx = sec_data["page_index"]
+                doc = fitz.open(stream=sec_data["pdf_bytes"], filetype="pdf")
+                
+                with st.expander("👁️ ดูภาพต้นฉบับของหน้านี้", expanded=False):
+                    st.image(doc[page_idx].get_pixmap(dpi=150).tobytes("png"), use_container_width=True)
+                    
+                if page_idx in st.session_state.ocr_cache:
+                    current_text = st.session_state.ocr_cache[page_idx]
+                else:
+                    st.info("หน้านี้เป็น PDF ภาพสแกน กดปุ่มด้านล่างเพื่อถอดข้อความด้วย Typhoon OCR")
+                    if st.button("🔍 ถอดข้อความด้วย Typhoon OCR", type="secondary"):
+                        if not typhoon_key:
+                            st.error("กรุณาใส่ Typhoon API Key ก่อนใช้งาน OCR ครับ")
+                        else:
+                            with st.spinner("🌪️ Typhoon OCR กำลังอ่านภาพภาษาไทย..."):
+                                try:
+                                    high_res_img = doc[page_idx].get_pixmap(dpi=200).tobytes("png")
+                                    extracted = run_typhoon_ocr(typhoon_key, high_res_img)
+                                    st.session_state.ocr_cache[page_idx] = extracted
+                                    st.rerun()
+                                except Exception as e:
+                                    st.error(f"เกิดข้อผิดพลาดจาก Typhoon OCR: {e}")
+            else:
+                current_text = sec_data["content"]
+                
+            if current_text:
+                edited_text = st.text_area(
+                    f"เนื้อหาใน {selected_section} (ตรวจสอบและแก้ไขคำผิดก่อนพากย์ได้):", 
+                    value=current_text, 
+                    height=250, 
+                    key=f"text_{selected_section}"
+                )
+                
+                if st.button(f"🚀 สร้างเสียงพากย์เฉพาะ '{selected_section}'", type="primary"):
+                    if not gemini_key:
+                        st.error("กรุณาใส่ Gemini API Key ก่อนเริ่มสร้างเสียงครับ")
+                    elif not edited_text.strip():
+                        st.warning("เนื้อหาว่างเปล่าครับ")
+                    else:
+                        with st.spinner("🧠 Gemini กำลังวิเคราะห์บทและช่วงวัยตัวละคร..."):
+                            try:
+                                script_lines = parse_script_with_gemini(gemini_key, edited_text)
+                                st.success(f"แยกบทสำเร็จทั้งหมด {len(script_lines)} ช่วง!")
+                                
+                                with st.expander("ดูสคริปต์และโทนเสียงที่ AI เลือกให้"):
+                                    st.json(script_lines)
+                                    
+                                st.info("🔊 กำลังสังเคราะห์เสียงพากย์...")
+                                p_bar = st.progress(0)
+                                audio_bytes = asyncio.run(synthesize_chapter_audio(script_lines, custom_profiles, p_bar))
+                                
+                                safe_filename = re.sub(r'[^\w\s-]', '', selected_section.split('/')[0]).strip().replace(' ', '_')
+                                st.audio(audio_bytes, format="audio/mp3")
+                                st.download_button(
+                                    label=f"📥 ดาวน์โหลดไฟล์เสียง ({safe_filename}.mp3)",
+                                    data=audio_bytes,
+                                    file_name=f"{safe_filename}.mp3",
+                                    mime="audio/mp3"
+                                )
+                            except Exception as e:
+                                st.error(f"เกิดข้อผิดพลาด: {e}")
+
+        # ==========================================
+        # แท็บที่ 2: สร้างรวดเดียวหลายตอน (รวมเป็น ZIP)
+        # ==========================================
+        with tab_batch:
+            st.markdown("เลือกหลายหน้าหรือหลายตอนเพื่อสร้างไฟล์เสียงต่อเนื่องและรวมเป็นไฟล์ `.zip` เดียว")
+            
+            select_all = st.checkbox("เลือกทั้งหมดทุกหน้า/ทุกตอน")
+            default_selection = section_keys if select_all else section_keys[:min(3, len(section_keys))]
+            
+            selected_batch = st.multiselect(
+                "📑 เลือกรายการที่ต้องการสร้างเสียง:",
+                options=section_keys,
+                default=default_selection
+            )
+            
+            if st.button(f"📦 เริ่มสร้างเสียงทั้งหมด ({len(selected_batch)} รายการ) และรวมเป็น ZIP", type="primary", disabled=len(selected_batch)==0):
+                if not gemini_key:
+                    st.error("กรุณาใส่ Gemini API Key ก่อนเริ่มทำงานครับ")
+                else:
+                    has_scanned = any(sections[k]["type"] == "scanned_pdf" for k in selected_batch)
+                    if has_scanned and not typhoon_key:
+                        st.error("ในรายการที่เลือกมีหน้าภาพสแกนรวมอยู่ กรุณาใส่ Typhoon API Key ด้วยครับ")
+                    else:
+                        zip_buffer = io.BytesIO()
+                        overall_progress = st.progress(0)
+                        status_text = st.empty()
+                        success_count = 0
+                        
+                        try:
+                            with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
+                                for idx, sec_name in enumerate(selected_batch):
+                                    status_text.info(f"⏳ กำลังประมวลผล ({idx+1}/{len(selected_batch)}): **{sec_name}**")
+                                    sec_data = sections[sec_name]
+                                    text_content = ""
+                                    
+                                    # 1. ดึงข้อความ (ทำ OCR อัตโนมัติหากเป็นหน้าภาพสแกน)
+                                    if sec_data["type"] == "scanned_pdf":
+                                        page_idx = sec_data["page_index"]
+                                        if page_idx in st.session_state.ocr_cache:
+                                            text_content = st.session_state.ocr_cache[page_idx]
+                                        else:
+                                            status_text.info(f"🌪️ กำลังอ่านภาพสแกนด้วย Typhoon OCR ({sec_name})...")
+                                            doc = fitz.open(stream=sec_data["pdf_bytes"], filetype="pdf")
+                                            high_res_img = doc[page_idx].get_pixmap(dpi=200).tobytes("png")
+                                            text_content = run_typhoon_ocr(typhoon_key, high_res_img)
+                                            st.session_state.ocr_cache[page_idx] = text_content
+                                            time.sleep(3)
+                                    else:
+                                        text_content = sec_data["content"]
+                                        
+                                    # 2. ให้ Gemini แยกตัวละครและสร้างไฟล์เสียง
+                                    if text_content.strip():
+                                        status_text.info(f"🧠 กำลังแยกตัวละครและพากย์เสียง ({sec_name})...")
+                                        script_lines = parse_script_with_gemini(gemini_key, text_content)
+                                        mp3_bytes = asyncio.run(synthesize_chapter_audio(script_lines, custom_profiles))
+                                        
+                                        clean_title = re.sub(r'[^\w\s-]', '', sec_name.split('/')[0]).strip().replace(' ', '_')
+                                        mp3_filename = f"{idx+1:03d}_{clean_title}.mp3"
+                                        zip_file.writestr(mp3_filename, mp3_bytes)
+                                        success_count += 1
+                                        
+                                    overall_progress.progress((idx + 1) / len(selected_batch))
+                                    
+                            status_text.success(f"🎉 สร้างไฟล์เสียงสำเร็จทั้งหมด {success_count} ไฟล์!")
+                            base_name = uploaded_file.name.rsplit('.', 1)[0]
+                            
+                            st.download_button(
+                                label=f"📥 ดาวน์โหลดไฟล์ ZIP ทั้งหมด ({base_name}_audiobook.zip)",
+                                data=zip_buffer.getvalue(),
+                                file_name=f"{base_name}_audiobook.zip",
+                                mime="application/zip",
+                                type="primary"
+                            )
+                        except Exception as e:
+                            st.error(f"เกิดข้อผิดพลาดระหว่างประมวลผล: {e}")
