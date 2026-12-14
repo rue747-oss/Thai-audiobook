@@ -29,7 +29,7 @@ if "ocr_cache" not in st.session_state:
 if "last_uploaded_file" not in st.session_state:
     st.session_state.last_uploaded_file = None
 
-# --- โครงสร้างข้อมูลสำหรับให้ Gemini ตอบกลับ ---
+# --- โครงสร้างข้อมูลสำหรับให้ AI ตอบกลับ ---
 class DialogueLine(BaseModel):
     character: str
     voice_type: str  # narrator, male_adult, female_adult, child, elder_male, elder_female
@@ -266,7 +266,7 @@ with st.expander("🎛️ ปรับแต่งโทนเสียงแล
         with c1:
             v = st.selectbox(
                 "เสียงหลัก", 
-["th-TH-PremwadeeNeural", "th-TH-NiwatNeural"],
+                ["th-TH-PremwadeeNeural", "th-TH-NiwatNeural"], 
 index=0 if cfg["voice"] == "th-TH-PremwadeeNeural" else 1,
 key=f"v_{key}",
 label_visibility="collapsed"
@@ -297,7 +297,6 @@ st.warning("ไม่พบเนื้อหาในไฟล์ครับ")
 else:
 st.success(f"พบเนื้อหาทั้งหมด {len(sections)} หน้า/ตอน")
 section_keys = list(sections.keys())
-# แบ่งการทำงานเป็น 2 แท็บ
 tab_single, tab_batch = st.tabs(["📖 อ่านทีละหน้า/ตอน (แก้ไขข้อความได้)", "📦 สร้างรวดเดียวหลายตอน (ดาวน์โหลด ZIP)"])
 # ==========================================
 # แท็บที่ 1: อ่านทีละหน้า/ตอน
@@ -351,7 +350,7 @@ st.json(script_lines)
 st.info("🔊 กำลังสังเคราะห์เสียงพากย์...")
 p_bar = st.progress(0)
 audio_bytes = asyncio.run(synthesize_chapter_audio(script_lines, custom_profiles, p_bar))
-safe_filename = re.sub(r'[^\w\s-]', '', selected_section.split('/')).strip().replace(' ', '_')
+safe_filename = re.sub(r'[^\w\s-]', '', selected_section.split('/')[0]).strip().replace(' ', '_')
 st.audio(audio_bytes, format="audio/mp3")
 st.download_button(
 label=f"📥 ดาวน์โหลดไฟล์เสียง ({safe_filename}.mp3)",
@@ -402,7 +401,6 @@ doc = fitz.open(stream=sec_data["pdf_bytes"], filetype="pdf")
 high_res_img = doc[page_idx].get_pixmap(dpi=200).tobytes("png")
 text_content = run_typhoon_ocr(typhoon_key, high_res_img)
 st.session_state.ocr_cache[page_idx] = text_content
-# หน่วงเวลา 3 วินาทีป้องกัน Rate Limit ของ Typhoon ฟรี (20 req/min)
 time.sleep(3)
 else:
 text_content = sec_data["content"]
@@ -411,8 +409,7 @@ if text_content.strip():
 status_text.info(f"🧠 กำลังแยกตัวละครและพากย์เสียง ({sec_name})...")
 script_lines = parse_script_with_gemini(gemini_key, text_content)
 mp3_bytes = asyncio.run(synthesize_chapter_audio(script_lines, custom_profiles))
-# ตั้งชื่อไฟล์แบบมีเลขนำหน้า 001, 002 เพื่อไม่ให้ลำดับตอนสลับกัน
-clean_title = re.sub(r'[^\w\s-]', '', sec_name.split('/')).strip().replace(' ', '')
+clean_title = re.sub(r'[^\w\s-]', '', sec_name.split('/')[0]).strip().replace(' ', '')
 mp3_filename = f"{idx+1:03d}{clean_title}.mp3"
 zip_file.writestr(mp3_filename, mp3_bytes)
 success_count += 1
