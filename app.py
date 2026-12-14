@@ -442,8 +442,7 @@ with st.expander("🎛️ ปรับแต่งบุคลิกเสีย
         st.divider()
 
 # --- ส่วนอัปโหลดไฟล์ ---
-uploaded_file = st.file_uploader("📂 อัปโหลดไฟล์นิยาย/บทความ (.pdf, .docx, .txt)", type=["pdf", "docx", "txt"])
-
+uploaded_file = st.file_uploader("📂 อัปโหลดไฟล์นิยาย/บทความ (.pdf, .docx, .txt)")
 if uploaded_file:
     if st.session_state.last_uploaded_file != uploaded_file.name:
         st.session_state.ocr_cache = {}
