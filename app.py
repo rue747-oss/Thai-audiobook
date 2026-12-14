@@ -8,6 +8,8 @@ import re
 import tempfile
 import time
 import zipfile
+import numpy as np
+from scipy.signal import butter, lfilter
 import fitz  # PyMuPDF
 from docx import Document
 from pydantic import BaseModel
@@ -19,7 +21,7 @@ from pydub import AudioSegment
 
 # --- ตั้งค่าหน้าเว็บ ---
 st.set_page_config(page_title="AI Thai Audiobook Pro", page_icon="📚", layout="centered")
-st.title("📚 อ่านนิยายแยกเสียงตัวละคร (ฉบับอัปเกรด)")
+st.title("📚 อ่านนิยายแยกเสียงตัวละคร (ปรับน้ำเสียงทุ้ม/แหลม/แหบ/ใส)")
 
 # --- เก็บข้อมูลชั่วคราวใน Session State ---
 if "preview_audios" not in st.session_state:
@@ -68,6 +70,72 @@ def parse_page_ranges(range_str, max_items):
                 indices.add(idx)
                 
     return sorted(list(indices))
+
+# --- ฟังก์ชันประมวลผลน้ำเสียง (ทุ้ม, แหลม, แหบ, ใส) ---
+def apply_voice_texture(segment, texture):
+    if texture == "ปกติ (Normal)":
+        return segment
+    elif texture == "เสียงทุ้ม (Deep)":
+        # ลดความถี่สูงให้เสียงนุ่มทุ้มและหนักแน่น
+        filtered = segment.low_pass_filter(2200)
+        return filtered + 2.5
+    elif texture == "เสียงแหลม (Sharp)":
+        # ตัดย่านเสียงต่ำให้เสียงเรียวแหลม
+        filtered = segment.high_pass_filter(320)
+        return filtered + 1.5
+    elif texture == "เสียงใส (Clear)":
+        # ตัดเสียงอู้อี้ย่านต่ำและเพิ่มความคมชัด
+        filtered = segment.high_pass_filter(180).low_pass_filter(7500)
+        return filtered + 2.0
+    elif texture == "เสียงแหบ (Raspy)":
+        # แปลงเป็นข้อมูลตัวเลขเพื่อผสมเสียงลมหายใจตามจังหวะการพูด
+        mono = segment.set_channels(1)
+        samples = np.array(mono.get_array_of_samples(), dtype=np.float32)
+        if len(samples) == 0:
+            return segment
+        
+        max_val = np.max(np.abs(samples)) or 1.0
+        norm_samples = samples / max_val
+        
+        # สร้างเสียงซ่าความถี่ช่วงเสียงพูด (Bandpass 800-3500 Hz)
+        sr = mono.frame_rate
+        nyq = 0.5 * sr
+        low = min(800 / nyq, 0.99)
+        high = min(3500 / nyq, 0.99)
+        b, a = butter(2, [low, high], btype='band')
+        noise = np.random.normal(0, 1, len(norm_samples))
+        breath_noise = lfilter(b, a, noise)
+        
+        # ผสมเสียงแหบเฉพาะช่วงที่มีการเปล่งเสียง (Envelope modulation)
+        envelope = np.abs(norm_samples)
+        raspy_signal = (norm_samples * 0.88) + (breath_noise * envelope * 0.35)
+        raspy_signal = np.clip(raspy_signal * max_val, -32768, 32767).astype(np.int16)
+        
+        raspy_seg = AudioSegment(
+            raspy_signal.tobytes(),
+            frame_rate=sr,
+            sample_width=2,
+            channels=1
+        )
+        return raspy_seg.low_pass_filter(3800) + 1.5
+    return segment
+
+# --- ฟังก์ชันคำนวณค่า Rate/Pitch เสริมตามน้ำเสียงที่เลือก ---
+def get_adjusted_tts_params(rate, pitch, texture):
+    adj_rate = rate
+    adj_pitch = pitch
+    if texture == "เสียงทุ้ม (Deep)":
+        adj_pitch = max(-50, pitch - 10)
+        adj_rate = max(-50, rate - 3)
+    elif texture == "เสียงแหลม (Sharp)":
+        adj_pitch = min(50, pitch + 15)
+    elif texture == "เสียงแหบ (Raspy)":
+        adj_pitch = max(-50, pitch - 6)
+        adj_rate = max(-50, rate - 5)
+    elif texture == "เสียงใส (Clear)":
+        adj_pitch = min(50, pitch + 4)
+        adj_rate = min(50, rate + 3)
+    return f"{adj_rate:+d}%", f"{adj_pitch:+d}Hz"
 
 # --- ฟังก์ชันเรียก Typhoon OCR อ่านภาพ ---
 def run_typhoon_ocr(typhoon_key, image_bytes):
@@ -201,118 +269,137 @@ def parse_script_with_gemini(api_key, raw_text):
     return json.loads(response.text)["lines"]
 
 # --- ฟังก์ชันสร้างเสียงสั้นๆ สำหรับปุ่ม Preview ---
-async def generate_preview_bytes(text, voice_name, rate, pitch):
-    rate_str = f"{rate:+d}%"
-    pitch_str = f"{pitch:+d}Hz"
+async def generate_preview_bytes(text, voice_name, rate, pitch, texture):
+    rate_str, pitch_str = get_adjusted_tts_params(rate, pitch, texture)
     with tempfile.NamedTemporaryFile(delete=False, suffix=".mp3") as tmp:
-        tmp_path = tmp.name
-    try:
-        communicate = edge_tts.Communicate(text, voice_name, rate=rate_str, pitch=pitch_str)
-        await communicate.save(tmp_path)
-        with open(tmp_path, "rb") as f:
-            return f.read()
-    finally:
-        if os.path.exists(tmp_path):
-            os.remove(tmp_path)
+        raw_path = tmp.name
+out_path = raw_path.replace(".mp3", "_fx.mp3")
+try:
+communicate = edge_tts.Communicate(text, voice_name, rate=rate_str, pitch=pitch_str)
+await communicate.save(raw_path)
+seg = AudioSegment.from_mp3(raw_path)
+processed = apply_voice_texture(seg, texture)
+processed.export(out_path, format="mp3")
+with open(out_path, "rb") as f:
+return f.read()
+finally:
+for p in [raw_path, out_path]:
+if os.path.exists(p):
+os.remove(p)
 
-# --- ฟังก์ชันสร้างเสียง 1 ตอน คืนค่าเป็น bytes ---
+--- ฟังก์ชันสร้างเสียง 1 ตอน คืนค่าเป็น bytes ---
+
 async def synthesize_chapter_audio(lines, voice_profiles, progress_bar=None):
-    combined_audio = AudioSegment.empty()
-    with tempfile.TemporaryDirectory() as temp_dir:
-        for idx, line in enumerate(lines):
-            v_type = line.get("voice_type", "narrator")
-            profile = voice_profiles.get(v_type, voice_profiles["narrator"])
-            
-            voice_name = profile["voice"]
-            rate_str = f"{profile['rate']:+d}%"
-            pitch_str = f"{profile['pitch']:+d}Hz"
-            
-            text = line.get("text", "").strip()
-            if text:
-                temp_file = os.path.join(temp_dir, f"part_{idx}.mp3")
-                communicate = edge_tts.Communicate(text, voice_name, rate=rate_str, pitch=pitch_str)
-                await communicate.save(temp_file)
-                
-                segment = AudioSegment.from_mp3(temp_file)
-                combined_audio += segment + AudioSegment.silent(duration=300)
-                
-            if progress_bar:
-                progress_bar.progress((idx + 1) / len(lines))
-                
-        output_path = os.path.join(temp_dir, "output.mp3")
-        combined_audio.export(output_path, format="mp3")
-        with open(output_path, "rb") as f:
-            return f.read()
+combined_audio = AudioSegment.empty()
+with tempfile.TemporaryDirectory() as temp_dir:
+for idx, line in enumerate(lines):
+v_type = line.get("voice_type", "narrator")
+profile = voice_profiles.get(v_type, voice_profiles["narrator"])
+voice_name = profile["voice"]
+texture = profile.get("texture", "ปกติ (Normal)")
+rate_str, pitch_str = get_adjusted_tts_params(profile["rate"], profile["pitch"], texture)
+text = line.get("text", "").strip()
+if text:
+temp_file = os.path.join(temp_dir, f"part_{idx}.mp3")
+communicate = edge_tts.Communicate(text, voice_name, rate=rate_str, pitch=pitch_str)
+await communicate.save(temp_file)
+segment = AudioSegment.from_mp3(temp_file)
+segment = apply_voice_texture(segment, texture)
+combined_audio += segment + AudioSegment.silent(duration=300)
+if progress_bar:
+progress_bar.progress((idx + 1) / len(lines))
+output_path = os.path.join(temp_dir, "output.mp3")
+combined_audio.export(output_path, format="mp3")
+with open(output_path, "rb") as f:
+return f.read()
 
-# --- ส่วนจัดการ API Keys ---
+--- ส่วนจัดการ API Keys ---
+
 gemini_key = st.secrets.get("GEMINI_API_KEY", "")
 typhoon_key = st.secrets.get("TYPHOON_API_KEY", "")
-
 if not gemini_key or not typhoon_key:
-    with st.expander("🔑 ตั้งค่า API Keys", expanded=True):
-        if not gemini_key:
-            gemini_key = st.text_input("Gemini API Key (จำเป็นต้องใช้)", type="password")
-        if not typhoon_key:
-            typhoon_key = st.text_input("Typhoon API Key (สำหรับอ่าน PDF ภาพสแกน)", type="password")
+with st.expander("🔑 ตั้งค่า API Keys", expanded=True):
+if not gemini_key:
+gemini_key = st.text_input("Gemini API Key (จำเป็นต้องใช้)", type="password")
+if not typhoon_key:
+typhoon_key = st.text_input("Typhoon API Key (สำหรับอ่าน PDF ภาพสแกน)", type="password")
 
-# --- ส่วนปรับแต่งโทนเสียงตัวละคร ---
+--- ส่วนปรับแต่งโทนเสียงและน้ำเสียงตัวละคร ---
+
+TEXTURE_OPTIONS = [
+"ปกติ (Normal)",
+"เสียงทุ้ม (Deep)",
+"เสียงแหลม (Sharp)",
+"เสียงแหบ (Raspy)",
+"เสียงใส (Clear)"
+]
 default_profiles = {
-    "narrator": {
-        "label": "📖 ผู้บรรยาย", "voice": "th-TH-PremwadeeNeural", "rate": 0, "pitch": 0,
-        "sample": "กาลครั้งหนึ่งนานมาแล้ว ณ หมู่บ้านเล็กๆ กลางหุบเขาอันเงียบสงบ"
-    },
-    "male_adult": {
-        "label": "👨 ชาย (ผู้ใหญ่)", "voice": "th-TH-NiwatNeural", "rate": 0, "pitch": 0,
-        "sample": "ไม่ต้องห่วงครับ เดี๋ยวเรื่องนี้ผมจัดการให้เรียบร้อยเอง"
-    },
-    "female_adult": {
-        "label": "👩 หญิง (ผู้ใหญ่)", "voice": "th-TH-PremwadeeNeural", "rate": 5, "pitch": 5,
+"narrator": {
+"label": "📖 ผู้บรรยาย", "voice": "th-TH-PremwadeeNeural", "texture": "เสียงใส (Clear)",
+"rate": 0, "pitch": 0,
+"sample": "กาลครั้งหนึ่งนานมาแล้ว ณ หมู่บ้านเล็กๆ กลางหุบเขาอันเงียบสงบ"
+},
+"male_adult": {
+"label": "👨 ชาย (ผู้ใหญ่)", "voice": "th-TH-NiwatNeural", "texture": "เสียงทุ้ม (Deep)",
+"rate": 0, "pitch": 0,
+"sample": "ไม่ต้องห่วงครับ เดี๋ยวเรื่องนี้ผมจัดการให้เรียบร้อยเอง"
+},
+"female_adult": {
+"label": "👩 หญิง (ผู้ใหญ่)", "voice": "th-TH-PremwadeeNeural", "texture": "เสียงใส (Clear)",
+"rate": 5, "pitch": 5,
 "sample": "ขอบคุณมากเลยนะคะ ฉันดีใจจริงๆ ที่ได้พบคุณที่นี่"
 },
 "child": {
-"label": "🧒 เด็ก", "voice": "th-TH-PremwadeeNeural", "rate": 10, "pitch": 35,
+"label": "🧒 เด็ก", "voice": "th-TH-PremwadeeNeural", "texture": "เสียงแหลม (Sharp)",
+"rate": 10, "pitch": 25,
 "sample": "สวัสดีฮะ วันนี้เราจะไปเที่ยวสวนสนุกกันใช่ไหมครับ"
 },
 "elder_male": {
-"label": "👴 ชายสูงอายุ", "voice": "th-TH-NiwatNeural", "rate": -15, "pitch": -18,
+"label": "👴 ชายสูงอายุ", "voice": "th-TH-NiwatNeural", "texture": "เสียงแหบ (Raspy)",
+"rate": -15, "pitch": -12,
 "sample": "เอ้า... ค่อยๆ เดินนะลูก ทางข้างหน้ามันลื่น เดี๋ยวจะหกล้มเอา"
 },
 "elder_female": {
-"label": "👵 หญิงสูงอายุ", "voice": "th-TH-PremwadeeNeural", "rate": -15, "pitch": -12,
+"label": "👵 หญิงสูงอายุ", "voice": "th-TH-PremwadeeNeural", "texture": "เสียงแหบ (Raspy)",
+"rate": -15, "pitch": -8,
 "sample": "ยายทำขนมเตรียมไว้ให้หลานเยอะแยะเลย กินให้อิ่มนะลูก"
 },
 }
-
-ตัวช่วยแปลงรหัสเสียงเป็นชื่อภาษาไทยและสลับกลับ
-
 VOICE_CODE_TO_THAI = {k: v["label"] for k, v in default_profiles.items()}
 THAI_TO_VOICE_CODE = {v["label"]: k for k, v in default_profiles.items()}
 custom_profiles = {}
-with st.expander("🎛️ ปรับแต่งโทนเสียงและกดฟังตัวอย่าง (Preview)", expanded=False):
-st.caption("ปรับค่า Rate (%) และ Pitch (Hz) แล้วกดปุ่ม '🔊 ฟังตัวอย่าง' เพื่อเช็กเสียงก่อนสร้างไฟล์จริง")
+with st.expander("🎛️ ปรับแต่งบุคลิกเสียง (ทุ้ม / แหลม / แหบ / ใส) และกดฟังตัวอย่าง", expanded=False):
+st.caption("เลือกน้ำเสียง (Texture) ปรับความเร็ว/ระดับเสียง แล้วกดปุ่ม '🔊 ฟังตัวอย่าง' เพื่อทดสอบบุคลิกตัวละคร")
 for key, cfg in default_profiles.items():
 col_title, col_btn = st.columns([3, 1.2])
 with col_title:
 st.markdown(f"{cfg['label']}")
 with col_btn:
 preview_clicked = st.button("🔊 ฟังตัวอย่าง", key=f"btn_{key}", use_container_width=True)
-c1, c2, c3 = st.columns([2, 1.5, 1.5])
+c1, c2 = st.columns(2)
 with c1:
 v = st.selectbox(
-"เสียงหลัก",
+"เสียงพื้นฐาน",
 ["th-TH-PremwadeeNeural", "th-TH-NiwatNeural"],
 index=0 if cfg["voice"] == "th-TH-PremwadeeNeural" else 1,
-key=f"v_{key}",
-label_visibility="collapsed"
+key=f"v_{key}"
 )
 with c2:
-r = st.slider("ความเร็ว (%)", -50, 50, cfg["rate"], key=f"r_{key}")
+tex = st.selectbox(
+"บุคลิกน้ำเสียง",
+TEXTURE_OPTIONS,
+index=TEXTURE_OPTIONS.index(cfg["texture"]),
+key=f"tex_{key}"
+)
+c3, c4 = st.columns(2)
 with c3:
-p = st.slider("ระดับเสียง (Hz)", -50, 50, cfg["pitch"], key=f"p_{key}")
-custom_profiles[key] = {"voice": v, "rate": r, "pitch": p}
+r = st.slider("ความเร็ว (%)", -50, 50, cfg["rate"], key=f"r_{key}")
+with c4:
+p = st.slider("ระดับเสียงพื้นฐาน (Hz)", -50, 50, cfg["pitch"], key=f"p_{key}")
+custom_profiles[key] = {"voice": v, "texture": tex, "rate": r, "pitch": p}
 if preview_clicked:
-with st.spinner("กำลังสร้างเสียงตัวอย่าง..."):
-audio_data = asyncio.run(generate_preview_bytes(cfg["sample"], v, r, p))
+with st.spinner("กำลังสังเคราะห์น้ำเสียงตัวอย่าง..."):
+audio_data = asyncio.run(generate_preview_bytes(cfg["sample"], v, r, p, tex))
 st.session_state.preview_audios[key] = audio_data
 if key in st.session_state.preview_audios:
 st.audio(st.session_state.preview_audios[key], format="audio/mp3")
@@ -381,7 +468,6 @@ else:
 with st.spinner("🧠 Gemini กำลังวิเคราะห์บทพูดและตัวละครทีละวรรค..."):
 try:
 raw_lines = parse_script_with_gemini(gemini_key, edited_text)
-# แปลงรหัสเสียงเป็นชื่อภาษาไทยเพื่อแสดงในตาราง
 formatted_lines = []
 for idx, item in enumerate(raw_lines):
 v_code = item.get("voice_type", "narrator")
@@ -447,7 +533,7 @@ st.error(f"เกิดข้อผิดพลาดระหว่างสร
 # ==========================================
 with tab_batch:
 st.markdown("ระบุช่วงหน้าหรือตอนที่ต้องการสร้างเสียงรวดเดียว แล้วรวมดาวน์โหลดเป็นไฟล์ .zip")
-col_range, col_info = st.columns([2, 2])
+col_range, col_info = st.columns([2, 1])
 with col_range:
 range_input = st.text_input(
 "🔢 ระบุช่วงหน้า/ตอน (เช่น 1-5 หรือ 1, 3, 5-8 หรือ all):",
