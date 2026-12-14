@@ -156,17 +156,20 @@ def get_adjusted_tts_params(rate, pitch, texture):
         adj_rate = min(50, rate + 3)
     return f"{adj_rate:+d}%", f"{adj_pitch:+d}Hz"
 
-# --- ฟังก์ชันเรียก Typhoon OCR อ่านภาพ ---
+# --- ฟังก์ชันเรียก Typhoon OCR อ่านภาพ (ฉบับปรับปรุงให้อ่านครบถึงท้ายหน้า) ---
 def run_typhoon_ocr(typhoon_key, image_bytes):
     client = OpenAI(
         api_key=typhoon_key,
-        base_url="https://api.opentyphoon.ai/v1"
+        base_url="https://opentyphoon.ai"
     )
     b64_img = base64.b64encode(image_bytes).decode("utf-8")
     
     prompt = (
-        "Extract all Thai and English text from this document image accurately. "
-        "Return only the clean plain text without markdown formatting, tables, or explanations."
+        "You are a precise Thai OCR engine. Transcribe ALL text visible in this document image "
+        "from the very top line down to the very bottom line of the page. "
+        "Do NOT summarize, skip, or truncate any paragraphs, footnotes, or bottom lines. "
+        "Read column by column in natural reading order. "
+        "Output only the complete plain text without markdown symbols or explanations."
     )
     
     response = client.chat.completions.create(
@@ -183,12 +186,15 @@ def run_typhoon_ocr(typhoon_key, image_bytes):
                 ]
             }
         ],
-        max_tokens=4096,
-        temperature=0.1,
+        max_tokens=8192,
+        temperature=0.0,
     )
-    raw_md = response.choices[0].message.content
-    clean_text = re.sub(r'[#*`_~>]', '', raw_md).strip()
+    raw_md = response.choices[0].message.content or ""
+    # ล้างเฉพาะสัญลักษณ์ Markdown หัวข้อและตัวหนา โดยไม่กระทบเนื้อหา
+    clean_text = re.sub(r'(^|\n)#+\s*', r'\1', raw_md)
+    clean_text = clean_text.replace('**', '').replace('__', '').strip()
     return clean_text
+
 
 # --- ฟังก์ชันตัดแบ่งข้อความสำหรับ TXT / DOCX ---
 def split_text_into_chapters(full_text, max_chars=3000):
