@@ -1,0 +1,8 @@
+streamlit
+google-genai
+openai
+pydantic
+edge-tts
+PyMuPDF
+python-docx
+pydub
