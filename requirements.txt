@@ -6,3 +6,4 @@ edge-tts
 PyMuPDF
 python-docx
 pydub
+audioop-lts
