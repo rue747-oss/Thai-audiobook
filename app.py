@@ -266,7 +266,7 @@ with st.expander("🎛️ ปรับแต่งโทนเสียงแล
         with c1:
             v = st.selectbox(
                 "เสียงหลัก", 
-                ["th-TH-PremwadeeNeural", "th-TH-NiwatNeural"], 
+["th-TH-PremwadeeNeural", "th-TH-NiwatNeural"],
 index=0 if cfg["voice"] == "th-TH-PremwadeeNeural" else 1,
 key=f"v_{key}",
 label_visibility="collapsed"
