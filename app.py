@@ -322,7 +322,7 @@ max_retries=4,
 retry_delay=2.0
 )
 await communicate.save(output_file)
-await asyncio.sleep(0.4)  # หน่วงจังหวะป้องกัน Rate Limit (close code 1006)
+await asyncio.sleep(0.4)
 return
 except (IncompleteAudio, NoAudioReceived) as e:
 if attempt == attempts:
