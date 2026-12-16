@@ -24,7 +24,7 @@ from pydub import AudioSegment
 # --- ตั้งค่าหน้าเว็บ ---
 st.set_page_config(page_title="AI Thai Audiobook Pro", page_icon="📚", layout="centered")
 
-# --- ระบบล็อกอินด้วย APP_PASSWORD (ทำงานเฉพาะเมื่อตั้งค่าใน Secrets) ---
+# --- ระบบล็อกอินด้วย APP_PASSWORD ---
 def check_password():
     app_pwd = st.secrets.get("APP_PASSWORD", "")
     if not app_pwd:
@@ -65,13 +65,13 @@ if "analyzed_section_key" not in st.session_state:
 # --- โครงสร้างข้อมูลสำหรับให้ AI ตอบกลับ ---
 class DialogueLine(BaseModel):
     character: str
-    voice_type: str  # narrator, male_adult, female_adult, child, elder_male, elder_female
+    voice_type: str
     text: str
 
 class Script(BaseModel):
     lines: list[DialogueLine]
 
-# --- ฟังก์ชันแปลงข้อความช่วงตัวเลข เช่น "1-5, 8" เป็นรายการลำดับ Index ---
+# --- ฟังก์ชันแปลงข้อความช่วงตัวเลข ---
 def parse_page_ranges(range_str, max_items):
     range_str = range_str.strip().lower()
     if range_str in ["all", "ทั้งหมด", "*"]:
@@ -98,7 +98,7 @@ def parse_page_ranges(range_str, max_items):
                 
     return sorted(list(indices))
 
-# --- ฟังก์ชันประมวลผลน้ำเสียง (ทุ้ม, แหลม, แหบ, ใส) ---
+# --- ฟังก์ชันประมวลผลน้ำเสียง ---
 def apply_voice_texture(segment, texture):
     if texture == "ปกติ (Normal)":
         return segment
@@ -141,7 +141,7 @@ def apply_voice_texture(segment, texture):
         return raspy_seg.low_pass_filter(3800) + 1.5
     return segment
 
-# --- ฟังก์ชันคำนวณค่า Rate/Pitch เสริมตามน้ำเสียงที่เลือก ---
+# --- ฟังก์ชันคำนวณค่า Rate/Pitch เสริม ---
 def get_adjusted_tts_params(rate, pitch, texture):
     adj_rate = rate
     adj_pitch = pitch
@@ -158,7 +158,7 @@ def get_adjusted_tts_params(rate, pitch, texture):
         adj_rate = min(50, rate + 3)
     return f"{adj_rate:+d}%", f"{adj_pitch:+d}Hz"
 
-# --- ฟังก์ชันเรียก Typhoon OCR อ่านภาพ (ฉบับปรับปรุงให้อ่านครบถึงท้ายหน้า) ---
+# --- ฟังก์ชันเรียก Typhoon OCR อ่านภาพ ---
 def run_typhoon_ocr(typhoon_key, image_bytes):
     client = OpenAI(
         api_key=typhoon_key,
@@ -265,22 +265,21 @@ def extract_sections(uploaded_file):
         
     return sections
 
-# --- ฟังก์ชันใช้ Gemini แยกตัวละครและช่วงวัย (พร้อมระบบ Retry + โมเดลสำรอง) ---
+# --- ฟังก์ชันใช้ Gemini แยกตัวละครและช่วงวัย ---
 def parse_script_with_gemini(api_key, raw_text):
     client = genai.Client(api_key=api_key)
-    prompt = f"""
-    วิเคราะห์ข้อความภาษาไทยต่อไปนี้ และแยกเป็นบทบรรยายและบทพูดของตัวละครตามลำดับทีละวรรคหรือทีละประโยค
-    ระบุชื่อตัวละครในช่อง character (หากเป็นบทบรรยายให้ใส่ว่า "ผู้บรรยาย")
-    และเลือก voice_type ที่ตรงกับเพศและช่วงวัยของตัวละครมากที่สุดจาก 6 ตัวเลือกนี้เท่านั้น:
-    - "narrator" : บทบรรยายทั่วไป
-    - "male_adult" : ตัวละครผู้ชาย (วัยรุ่นหรือผู้ใหญ่)
-- "female_adult" : ตัวละครผู้หญิง (วัยรุ่นหรือผู้ใหญ่)
-- "child" : ตัวละครเด็ก (ทั้งเด็กชายและเด็กหญิง)
-- "elder_male" : ตัวละครชายสูงอายุ (คุณตา คุณปู่ ลุงแก่)
-- "elder_female" : ตัวละครหญิงสูงอายุ (คุณยาย คุณย่า ป้าแก่)
-ข้อความ:
-{raw_text}
-"""
+    prompt = (
+        "วิเคราะห์ข้อความภาษาไทยต่อไปนี้ และแยกเป็นบทบรรยายและบทพูดของตัวละครตามลำดับทีละวรรคหรือทีละประโยค\n"
+        "ระบุชื่อตัวละครในช่อง character (หากเป็นบทบรรยายให้ใส่ว่า 'ผู้บรรยาย')\n"
+        "และเลือก voice_type ที่ตรงกับเพศและช่วงวัยของตัวละครมากที่สุดจาก 6 ตัวเลือกนี้เท่านั้น:\n"
+        "- 'narrator' : บทบรรยายทั่วไป\n"
+        "- 'male_adult' : ตัวละครผู้ชาย (วัยรุ่นหรือผู้ใหญ่)\n"
+        "- 'female_adult' : ตัวละครผู้หญิง (วัยรุ่นหรือผู้ใหญ่)\n"
+        "- 'child' : ตัวละครเด็ก (ทั้งเด็กชายและเด็กหญิง)\n"
+"- 'elder_male' : ตัวละครชายสูงอายุ (คุณตา คุณปู่ ลุงแก่)\n"
+"- 'elder_female' : ตัวละครหญิงสูงอายุ (คุณยาย คุณย่า ป้าแก่)\n\n"
+f"ข้อความ:\n{raw_text}"
+)
 models = ["gemini-2.5-flash", "gemini-2.0-flash"]
 config = types.GenerateContentConfig(
 response_mime_type="application/json",
@@ -306,7 +305,7 @@ else:
 raise e
 raise RuntimeError("เซิร์ฟเวอร์ Gemini มีผู้ใช้งานหนาแน่นชั่วคราว กรุณารอ 10-20 วินาทีแล้วกดลองใหม่ครับ")
 
---- ฟังก์ชันช่วยสังเคราะห์เสียง 1 ประโยค พร้อม Retry + เสียงสำรอง ---
+--- ฟังก์ชันช่วยสังเคราะห์เสียง 1 ประโยค พร้อม Retry ---
 
 async def synthesize_with_retry(text, voice_name, rate_str, pitch_str, output_file, attempts=3):
 fallback_voice = "th-TH-NiwatNeural" if voice_name == "th-TH-PremwadeeNeural" else "th-TH-PremwadeeNeural"
@@ -489,7 +488,7 @@ st.success(f"พบเนื้อหาทั้งหมด {len(sections)} �
 section_keys = list(sections.keys())
 tab_single, tab_batch = st.tabs(["📖 อ่านทีละหน้า/ตอน (ดูผลวิเคราะห์รายวรรค)", "📦 สร้างรวดเดียวหลายหน้า (รวม MP3 หรือ ZIP)"])
 # ==========================================
-# แท็บที่ 1: อ่านทีละหน้า/ตอน พร้อมแสดงผลวิเคราะห์รายวรรค
+# แท็บที่ 1: อ่านทีละหน้า/ตอน
 # ==========================================
 with tab_single:
 selected_section = st.selectbox("📑 เลือกหน้า หรือ ตอนที่ต้องการอ่าน:", section_keys)
@@ -606,7 +605,7 @@ mime="audio/mp3"
 except Exception as e:
 st.error(f"เกิดข้อผิดพลาดระหว่างสร้างเสียง: {e}")
 # ==========================================
-# แท็บที่ 2: สร้างรวดเดียวหลายตอน (รวมเป็น MP3 เดียว หรือ ZIP)
+# แท็บที่ 2: สร้างรวดเดียวหลายตอน
 # ==========================================
 with tab_batch:
 st.markdown("ระบุช่วงหน้าหรือตอนที่ต้องการสร้างเสียงรวดเดียว")
@@ -641,7 +640,7 @@ for idx_num, item_name in zip(selected_indices, selected_batch):
 st.write(f"- ลำดับที่ {idx_num + 1}: {item_name}")
 else:
 st.warning(f"รูปแบบไม่ถูกต้อง หรือเลขเกินจำนวนที่มี (กรุณาระบุเลขระหว่าง 1 ถึง {len(section_keys)})")
-if st.button(f"🚀 เริ่มสร้างเสียงทั้งหมด ({len(selected_batch)} รายการ)", type="primary", disabled=len(selected_batch)==0):
+if st.button(f"🚀 เริ่มสร้างเสียงทั้งหมด ({len(selected_batch)} รายการ)", type="primary", disabled=len(selected_batch) == 0):
 if not gemini_key:
 st.error("กรุณาใส่ Gemini API Key ก่อนเริ่มทำงานครับ")
 else:
@@ -662,7 +661,6 @@ for loop_idx, (orig_idx, sec_name) in enumerate(zip(selected_indices, selected_b
 status_text.info(f"⏳ กำลังประมวลผล ({loop_idx+1}/{len(selected_batch)}): {sec_name}")
 sec_data = sections[sec_name]
 text_content = ""
-# 1. ดึงข้อความ
 if sec_data["type"] == "scanned_pdf":
 page_idx = sec_data["page_index"]
 if page_idx in st.session_state.ocr_cache:
@@ -676,7 +674,6 @@ st.session_state.ocr_cache[page_idx] = text_content
 time.sleep(2)
 else:
 text_content = sec_data["content"]
-# 2. แยกตัวละครและสร้างเสียง
 if text_content.strip():
 status_text.info(f"🧠 กำลังแยกตัวละครและพากย์เสียง ({sec_name})...")
 script_lines = parse_script_with_gemini(gemini_key, text_content)
