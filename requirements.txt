@@ -1,11 +1,10 @@
 streamlit
+pymupdf
+python-docx
+pydantic
 google-genai
 openai
-pydantic
 edge-tts
-PyMuPDF
-python-docx
 pydub
-audioop-lts
 numpy
 scipy
