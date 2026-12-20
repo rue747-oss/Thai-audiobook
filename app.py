@@ -254,7 +254,7 @@ def parse_script_with_gemini(api_key, raw_text):
         "- 'elder_female' : ตัวละครหญิงสูงอายุ (คุณยาย คุณย่า ป้าแก่)\n\n"
         f"ข้อความ:\n{raw_text}"
     )
-    models = ["gemini-2.5-flash", "gemini-2.0-flash"]
+    models = ["gemini-3.5-flash-lite"]
     config = types.GenerateContentConfig(
         response_mime_type="application/json",
         response_schema=Script,
